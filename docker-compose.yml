@@ -1,75 +1,43 @@
-version: '3.8'
+# Container Security Scanner (Trivy)
+# No ports are published and NO Docker socket is mounted: images are always pulled from
+# public registries, so the app can never reach this server's own containers/images.
+# Caddy proxies the domain to ctscanner-frontend:3000 over "ctscanner_default".
+# Deploy: ./deploy.sh <domain>     Local: see docker-compose.local.yml
+name: ctscanner
 
 services:
   backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: container-scanner-backend
-    ports:
-      - "32779:5000"
-    environment:
-      - FLASK_ENV=production
-      - PYTHONUNBUFFERED=1
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - backend-cache:/tmp/trivy-cache
-    networks:
-      - scanner-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+    build: ./backend
+    container_name: ctscanner-backend
     restart: unless-stopped
-    # Resource limits for single-CPU systems
-    deploy:
-      resources:
-        limits:
-          cpus: '0.75'
-          memory: 1536M
-        reservations:
-          cpus: '0.50'
-          memory: 1G
+    environment:
+      MAX_IMAGE_SIZE: "${MAX_IMAGE_SIZE:-1GB}"
+      SCANS_PER_IP_PER_HOUR: "${SCANS_PER_IP_PER_HOUR:-10}"
+      MAX_CONCURRENT_SCANS: "${MAX_CONCURRENT_SCANS:-1}"
+      SCAN_TIMEOUT_SECONDS: "${SCAN_TIMEOUT_SECONDS:-300}"
+    volumes:
+      - trivy-cache:/cache      # vulnerability DB (seeded at build, auto-refreshed)
+      - scan-tmp:/tmp           # layer downloads during a scan (disk, not RAM)
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1536m
+    cpus: 0.75
+    pids_limit: 256
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
       args:
-        - PUBLIC_URL=/container-scanner        
-    container_name: container-scanner-frontend
-    ports:
-      - "32780:3000"
-    depends_on:
-      backend:
-        condition: service_started
-    environment:
-      - REACT_APP_API_URL=/container-scanner/api
-    networks:
-      - scanner-network
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "https://adragportfolio.info.gf/container-scanner"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 20s
+        PUBLIC_URL: /container-scanner
+    container_name: ctscanner-frontend
     restart: unless-stopped
-    # Resource limits for single-CPU systems
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 384M
-        reservations:
-          cpus: '0.15'
-          memory: 256M
+    depends_on:
+      - backend
+    mem_limit: 128m
 
 volumes:
-  backend-cache:
-    driver: local
-
-networks:
-  scanner-network:
-    driver: bridge
+  trivy-cache:
+  scan-tmp:

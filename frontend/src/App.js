@@ -40,7 +40,7 @@ function App() {
     setCacheAge(null);
 
     try {
-      const response = await axios.post(`${API_BASE}/api/scan`, {
+      const response = await axios.post(`${API_BASE}/scan`, {
         image: image.trim()
       });
 

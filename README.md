@@ -45,37 +45,37 @@ A blazingly fast vulnerability scanner for Docker container images powered by Tr
 
 ## 🚀 Quick Start
 
-### Docker Compose (Recommended)
+### Public deploy behind Caddy (one command)
+Requires an existing Caddy container serving your domains (default name `stocky-caddy-1`) and a DNS A record for the new domain.
+```bash
+./deploy.sh containerscanner.example.com
+```
+The script:
+1. Builds and starts the stack. The first build downloads the Trivy vulnerability DB, which takes a few minutes.
+2. Connects Caddy to the `ctscanner_default` network.
+3. Appends a site block to your Caddyfile (after taking a backup).
+4. Validates the Caddyfile and reloads Caddy.
+
+Open `https://containerscanner.example.com`. It redirects to `/container-scanner/`.
 
 ```bash
-# Clone/update repository
-git clone <repo> && cd container-scanner
-
-# Deploy
-docker-compose down
-docker-compose up --build -d
-
-# Open UI
-open http://localhost:3000
-
-# Test scan
-curl -X POST http://localhost:5000/api/scan \
-  -H "Content-Type: application/json" \
-  -d '{"image": "ubuntu:22.04"}'
+# API
+curl -X POST https://containerscanner.example.com/container-scanner/api/scan \
+  -H "Content-Type: application/json" -d '{"image": "ubuntu:22.04"}'
 ```
 
-### Local Development
-
+### Local only
 ```bash
-# Backend
-pip install -r requirements.txt
-python app.py  # Runs on http://localhost:5000
-
-# Frontend (new terminal)
-cd frontend
-npm install
-npm start  # Runs on http://localhost:3000
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+open http://localhost:3000/container-scanner/
 ```
+
+### Layout
+```
+Caddy (TLS) ──> frontend nginx :3000 ──┬─> /container-scanner/       React UI
+                                       └─> /container-scanner/api/ ─> backend :5000/api/ ─> Trivy ─> public registry
+```
+No container publishes a port to the host, and **no Docker socket is mounted**.
 
 ---
 
@@ -224,41 +224,17 @@ php:5.6                  ❌  300+ vulns       Pre-Historic
 
 ## 📋 Configuration
 
-### Adjust Scan Timeout
+Set these in `.env` (all optional), then run `docker compose up -d`:
 
-**File:** `app.py` (line with subprocess.run)
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAX_IMAGE_SIZE` | `1GB` | Images larger than this are refused |
+| `SCANS_PER_IP_PER_HOUR` | `10` | New (non-cached) scans per visitor |
+| `MAX_CONCURRENT_SCANS` | `1` | Scans running at the same time; others get "busy" |
+| `SCAN_TIMEOUT_SECONDS` | `300` | Per-scan timeout |
+| `REGISTRY_ALLOWLIST` | Docker Hub, ghcr.io, quay.io, gcr.io, public.ecr.aws, registry.k8s.io, mcr.microsoft.com, registry.gitlab.com | Registries that may be contacted |
 
-```python
-timeout=600  # Change to 300, 900, 1200 (seconds)
-```
-
-### Adjust Cache Expiry
-
-**File:** `app.py` (top of file)
-
-```python
-CACHE_EXPIRY = 3600  # Change to 1800 (30min), 7200 (2hrs), etc
-```
-
-### Adjust Worker Count
-
-**File:** `Dockerfile` (CMD line)
-
-```dockerfile
---workers 2  # Change to 1, 3, 4 (based on CPU cores)
-```
-
-### Adjust Resource Limits
-
-**File:** `docker-compose.yml`
-
-```yaml
-deploy:
-  resources:
-    limits:
-      cpus: '0.75'      # Adjust CPU allocation
-      memory: 1536M     # Adjust memory allocation
-```
+Cached results (1 hour) are always served, even after a visitor's quota is used up.
 
 ---
 
@@ -296,14 +272,14 @@ deploy:
 
 ## 🔒 Security
 
-- ✅ API validates image names before scanning
-- ✅ CORS enabled only for localhost/frontend
-- ✅ No sensitive data stored (cache in-memory only)
-- ✅ Results cleared on container restart
-- ✅ No network egress except to Docker Hub/registries
-- ✅ Health checks prevent crashing containers
-- ✅ Thread-safe caching with proper locking
-- ✅ Pagination prevents browser memory exhaustion
+- ✅ **No Docker socket.** Images are always pulled from a remote registry (`--image-src remote`), so the app can't see or scan images stored on the host, and a compromise of the app doesn't mean root on the host.
+- ✅ **No argument injection.** Image references are strictly validated, and Trivy gets them after `--`, so input like `--input=/etc/shadow` can never become a Trivy option.
+- ✅ **Registry allowlist.** Custom registries, raw IPs and custom ports are refused, so the scanner can't be pointed at internal services (no SSRF).
+- ✅ **Resource limits:** image size cap, one scan at a time, a per-IP hourly quota, and CPU/memory/PID limits.
+- ✅ **Hardened container:** non-root, read-only filesystem, all capabilities dropped. Trivy is pinned (0.76.2) and copied from the official image.
+- ✅ **Same-origin API:** no CORS needed. Errors don't leak scanner internals.
+- ✅ **Thread-safe, size-capped cache.** Results are cleared on restart.
+- ✅ **Pagination** keeps the browser from running out of memory on large reports.
 
 ---
 

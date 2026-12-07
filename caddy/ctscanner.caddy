@@ -1,0 +1,21 @@
+
+__DOMAIN__ {
+        encode zstd gzip
+
+        request_body {
+                max_size 16KB
+        }
+
+        header {
+                Strict-Transport-Security "max-age=31536000"
+                -Server
+        }
+
+        # Dashboard + API are routed by the frontend's nginx
+        # Large images can take a few minutes to scan
+        reverse_proxy ctscanner-frontend:3000 {
+                transport http {
+                        read_timeout 420s
+                }
+        }
+}
